@@ -22,14 +22,14 @@ start_server() {
   if alive; then echo "服务已在运行 http://127.0.0.1:$PORT"; return 0; fi
   echo "启动中..."
   cd backend
-  nohup ../venv/bin/uvicorn main:app --port $PORT --host 127.0.0.1 > /tmp/fennec-server.log 2>&1 &
+  nohup ../venv/bin/uvicorn main:app --port $PORT --host 127.0.0.1 > /tmp/wennec-server.log 2>&1 &
   disown
   cd ..
   for i in $(seq 1 30); do
     sleep 1
     if alive; then echo "✅ 启动成功 http://127.0.0.1:$PORT"; return 0; fi
   done
-  echo "❌ 启动失败，查看日志: /tmp/fennec-server.log"; return 1
+  echo "❌ 启动失败，查看日志: /tmp/wennec-server.log"; return 1
 }
 
 stop_server() {

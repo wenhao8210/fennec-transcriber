@@ -8,7 +8,7 @@ import shutil
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -32,7 +32,7 @@ from config import (
 from asr import run_pipeline
 from speaker import get_recognizer, match_cloud_speakers, resolve_ref_audio
 from aliyun_asr import get_api_key, set_api_key, transcribe_cloud
-from audio_quality import analyze_energy, analyze_speech_ratio, is_low_content, speech_score
+from audio_quality import analyze_energy, analyze_speech_ratio, is_low_content, recording_day, speech_score
 import hotwords
 
 app = FastAPI(title="Wennec Local Transcriber")
@@ -55,7 +55,9 @@ async def reject_untrusted_origin(request: Request, call_next):
 
 
 _job_progress: dict[str, dict] = {}
-_energy_state: dict = {"running": False, "done": 0, "total": 0, "low": []}
+LOW_CONTENT_DAYS = 7
+_energy_state: dict = {"running": False, "days": LOW_CONTENT_DAYS, "done": 0, "total": 0, "low": [], "failed": 0}
+_energy_lock = threading.Lock()
 _archive_state: dict = {"running": False, "done": 0, "total": 0, "failed": [], "last_run": None}
 _archive_lock = threading.Lock()
 
@@ -152,49 +154,75 @@ def _move_to_trash(source: Path) -> Path:
     return Path(shutil.move(str(source), str(target)))
 
 
+def _run_energy_analysis(job: dict):
+    try:
+        _ensure_scan()
+        today = date.today()
+        first_day = today - timedelta(days=LOW_CONTENT_DAYS - 1)
+        targets = [
+            session for session in store.list_sessions()
+            if session.get("speech_ratio") is None
+            and (day := recording_day(session)) is not None
+            and first_day <= day <= today
+        ]
+        with _energy_lock:
+            job["total"] = len(targets)
+
+        for session in targets:
+            sid = session["id"]
+            ratio = None
+            try:
+                audio = _resolve_audio(session)
+                if audio is not None:
+                    ratio = analyze_speech_ratio(audio)
+                    if ratio is not None:
+                        db = session.get("energy_db")
+                        if db is None:
+                            db = analyze_energy(audio)
+                        store.update_quality(sid, db, ratio)
+            except Exception:
+                ratio = None
+            with _energy_lock:
+                if ratio is None:
+                    job["failed"] += 1
+                elif is_low_content(ratio):
+                    job["low"].append(sid)
+                job["done"] += 1
+    except Exception:
+        with _energy_lock:
+            job["error"] = "无法读取录音库"
+    finally:
+        with _energy_lock:
+            job["running"] = False
+
+
+def _energy_snapshot() -> dict:
+    return {**_energy_state, "low": list(_energy_state["low"])}
+
+
 @app.post("/api/analyze-energy")
 def start_energy_analysis():
-    """后台批量分析「人声占比」（Silero VAD），标出低内容音频。
-
-    口径（见 audio_quality.py）：人声占比 ≤10% → 1~2 分 → 低内容。
-    增量执行：只跑 speech_ratio 还没算过的（全量约 969 条 / 10 分钟）。
-    """
+    """补检最近七个自然日内尚无检测结果的录音。"""
     global _energy_state
-    if _energy_state["running"]:
-        return {"status": "running", **_energy_state}
-
-    sessions = store.list_sessions()
-    targets = [s for s in sessions if s.get("speech_ratio") is None]
-    if not targets:
-        return {"status": "done", "done": 0, "total": 0, "low": []}
-
-    _energy_state = {"running": True, "done": 0, "total": len(targets), "low": []}
-
-    def job():
-        try:
-            for s in targets:
-                audio = _resolve_audio(s)
-                if audio is None:
-                    continue
-                ratio = analyze_speech_ratio(audio)
-                db = s.get("energy_db")
-                if db is None:
-                    db = analyze_energy(audio)   # 保留平均音量作辅助指标
-                store.update_quality(s["id"], db, ratio)
-                if is_low_content(ratio):
-                    _energy_state["low"].append(s["id"])
-                _energy_state["done"] += 1
-        finally:
-            _energy_state["running"] = False
-
-    t = threading.Thread(target=job, daemon=True)
-    t.start()
-    return {"status": "started", **_energy_state}
+    with _energy_lock:
+        if _energy_state["running"]:
+            return {"status": "running", **_energy_snapshot()}
+        job = {"running": True, "days": LOW_CONTENT_DAYS, "done": 0, "total": 0, "low": [], "failed": 0}
+        _energy_state = job
+    try:
+        threading.Thread(target=_run_energy_analysis, args=(job,), daemon=True).start()
+    except RuntimeError:
+        with _energy_lock:
+            job["error"] = "无法启动检测"
+            job["running"] = False
+    with _energy_lock:
+        return {"status": "started" if job["running"] else "done", **job, "low": list(job["low"])}
 
 
 @app.get("/api/analyze-energy")
 def energy_status():
-    return _energy_state
+    with _energy_lock:
+        return _energy_snapshot()
 
 
 def _scan_dir(directory: Path, source: str):
@@ -478,7 +506,7 @@ def export_txt(sid: str):
 
 def _local_ts(raw) -> str:
     """库里存的是 UTC，展示按本机时区"""
-    from datetime import datetime, timezone
+    from datetime import date, datetime, timedelta, timezone
     try:
         dt = datetime.strptime(str(raw)[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
         return dt.astimezone().strftime("%Y-%m-%d %H:%M")

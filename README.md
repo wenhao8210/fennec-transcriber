@@ -4,7 +4,7 @@
 
 Wennec 是独立的个人项目，不是 Fennec 或阿里云的官方产品。这里的 Fennec 指作为录音来源的应用。
 
-产品原名为 Fennec 转写助手。为兼容现有链接和配置，仓库地址、FENNEC_* 环境变量、数据目录及旧 fennec:// 链接暂时保留；界面与新构建的 App 使用 Wennec 名称，并支持 wennec:// 链接。
+界面和原生 App 均使用 Wennec 名称。新链接使用 wennec://，新配置使用 WENNEC_*。旧 fennec:// 链接、FENNEC_* 配置和既有数据目录仍可使用。
 
 ## 功能
 
@@ -12,6 +12,7 @@ Wennec 是独立的个人项目，不是 Fennec 或阿里云的官方产品。�
 - 可选阿里云百炼 Fun-ASR，支持云端说话人分离和热词。
 - 波形定位、播放联动、全文搜索、逐句修正和说话人合并。
 - 日期筛选、标签、收藏、TXT 导出和批量操作。
+- 点击「仅看低内容」后，补检今天及此前 6 天内尚无结果的录音。已有结果继续用于筛选。
 - 本地本人/他人声纹判断，以及云端分离后的已注册声纹匹配。
 - 收藏时归档音频副本；按时间标记匹配附近录音并进行本地自动转写。
 
@@ -58,7 +59,7 @@ PyAV 显式固定为 `av==16.1.0`。当前 `faster-whisper==1.2.1` 会传入 PyA
 ./venv/bin/python -c "from huggingface_hub import snapshot_download; snapshot_download(repo_id='Systran/faster-whisper-small', local_dir='models/whisper-small')"
 ```
 
-改用 medium 时，同时修改上面的仓库名、目录后缀以及 FENNEC_WHISPER_MODEL。模型受上游条款约束，本仓库不再分发模型。
+改用 medium 时，同时修改上面的仓库名、目录后缀以及 WENNEC_WHISPER_MODEL。模型受上游条款约束，本仓库不再分发模型。
 
 声纹识别首次需要时，会从 [上游模型仓库](https://huggingface.co/csukuangfj/speaker-embedding-models) 下载 3D-Speaker ERes2Net ONNX 文件到本地缓存；不使用声纹时不需要预先下载。
 
@@ -73,7 +74,7 @@ PyAV 显式固定为 `av==16.1.0`。当前 `faster-whisper==1.2.1` 会传入 PyA
 └── voice_profile_sample.wav  # 可选的本人声纹参考
 ```
 
-没有安装 Fennec，也可以自建这套目录结构并放入自己的录音，再设置 FENNEC_DATA_DIR。扫描支持 .m4a、.mp3、.aac、.ogg、.flac，暂不扫描 .wav；声纹上传另行支持 WAV。
+没有安装 Fennec，也可以自建这套目录结构并放入自己的录音，再设置 WENNEC_DATA_DIR。扫描支持 .m4a、.mp3、.aac、.ogg、.flac，暂不扫描 .wav；声纹上传另行支持 WAV。
 
 ```bash
 cp .env.example .env
@@ -86,11 +87,11 @@ run.sh 自动加载项目根目录的 .env，内容使用 shell 语法。直接�
 
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
-| FENNEC_DATA_DIR | 上述 Fennec datas 目录 | 录音源 |
-| FENNEC_STORAGE_DIR | 项目内 data/ | 数据库、设置、缓存、声纹与归档 |
-| FENNEC_WHISPER_MODEL | small | 本地模型及目录后缀 |
-| FENNEC_WHISPER_LANGUAGE | zh | 识别语言 |
-| FENNEC_SPEAKER_THRESHOLD | 0.55 | 本人声纹相似度阈值 |
+| WENNEC_DATA_DIR | 上述 Fennec datas 目录 | 录音源 |
+| WENNEC_STORAGE_DIR | 项目内 data/ | 数据库、设置、缓存、声纹与归档 |
+| WENNEC_WHISPER_MODEL | small | 本地模型及目录后缀 |
+| WENNEC_WHISPER_LANGUAGE | zh | 识别语言 |
+| WENNEC_SPEAKER_THRESHOLD | 0.55 | 本人声纹相似度阈值 |
 | DASHSCOPE_API_KEY | 空 | 可选云端转写凭据 |
 | DASHSCOPE_BASE_URL | 阿里云默认 API 地址 | 可选可信服务地址 |
 | DASHSCOPE_WORKSPACE | 空 | 可选业务空间 |
@@ -119,14 +120,14 @@ bash app/build.sh
 ./run.sh app
 ```
 
-构建出的 Wennec.app 应保留在项目根目录，紧邻 backend/ 和 venv/。它不是独立安装包，也未做 Apple 公证，不要直接拷贝到 Applications 后期待它独立运行。需要时可通过环境变量 FENNEC_HOME 指定项目根目录。
+构建出的 Wennec.app 应保留在项目根目录，紧邻 backend/ 和 venv/。它不是独立安装包，也未做 Apple 公证，不要直接拷贝到 Applications 后期待它独立运行。需要时可通过环境变量 WENNEC_HOME 指定项目根目录。
 
 ### 当天录音批处理
 
 ```bash
-./venv/bin/python backend/fennec_transcribe_today.py
+./venv/bin/python backend/wennec_transcribe_today.py
 # 以下会上传当天选中的录音，并可能产生费用：
-./venv/bin/python backend/fennec_transcribe_today.py --engine aliyun
+./venv/bin/python backend/wennec_transcribe_today.py --engine aliyun
 ```
 
 默认本地引擎。脚本需要本机服务已启动，按 rec_YYYY-MM-DD_ 文件名识别当天录音。

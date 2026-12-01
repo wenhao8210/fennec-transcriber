@@ -1,4 +1,4 @@
-// 生成 Fennec App 图标（渐变圆角 + 波形），输出 .iconset 目录供 iconutil 使用
+// 生成 Wennec App 图标（渐变圆角 + 波形），输出 .iconset 目录供 iconutil 使用
 import CoreGraphics
 import Foundation
 import ImageIO

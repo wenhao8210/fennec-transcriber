@@ -1,6 +1,7 @@
 """Release smoke tests: temporary data only; no cloud calls or real recordings."""
 import os
 from pathlib import Path
+from datetime import date, timedelta
 import stat
 import sys
 import tempfile
@@ -112,8 +113,31 @@ class ReleaseSafetyTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, b"synthetic archived content")
 
+    def test_recent_analysis_skips_old_and_scored_audio(self):
+        today = date.today()
+        paths = {}
+        for label, days_ago in (("recent", 6), ("old", 7), ("scored", 0)):
+            path = config.RECORDINGS_DIR / f"{label}_{today - timedelta(days=days_ago)}.m4a"
+            path.write_bytes(b"test-only audio")
+            paths[label] = path
+            store.upsert_session(label, path.name, str(path), "recordings")
+        store.update_quality("scored", -50, 0.0)
+        with patch.object(main, "_ensure_scan"), \
+             patch.object(main.threading, "Thread") as thread, \
+             patch.object(main, "analyze_speech_ratio", return_value=0.02) as vad, \
+             patch.object(main, "analyze_energy", return_value=-50):
+            self.assertEqual(main.start_energy_analysis()["days"], 7)
+            self.assertEqual(main.start_energy_analysis()["status"], "running")
+            job = thread.call_args.kwargs
+            job["target"](*job["args"])
+            thread.assert_called_once()
+        vad.assert_called_once_with(paths["recent"].resolve())
+        self.assertEqual(main.energy_status()["low"], ["recent"])
+        self.assertIsNone(store.get_session("old")["speech_ratio"])
+        self.assertEqual(store.get_session("scored")["speech_ratio"], 0.0)
+
     def test_daily_helper_defaults_to_local(self):
-        text = (ROOT / "backend/fennec_transcribe_today.py").read_text()
+        text = (ROOT / "backend/wennec_transcribe_today.py").read_text()
         self.assertIn("default='local'", text)
 
 

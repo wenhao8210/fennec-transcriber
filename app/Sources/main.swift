@@ -5,17 +5,23 @@ import WebKit
 // Wennec 转写 —— macOS 原生外壳
 // 职责：托管 uvicorn 后端进程（随 App 启动/退出）、提供原生窗口与菜单栏常驻入口。
 
+func wennecEnvironment(_ key: String) -> String? {
+    let environment = ProcessInfo.processInfo.environment
+    return environment["WENNEC_\(key)"] ?? environment["FENNEC_\(key)"]
+}
+
 let PORT = 8778
-let LOG_PATH = NSHomeDirectory() + "/Library/Logs/Fennec/server.log"
-let FENNEC_DATA_DIR = NSHomeDirectory() + "/Library/Application Support/com.kkapp.fennec/datas"
+let LOG_PATH = NSHomeDirectory() + "/Library/Logs/Wennec/server.log"
+let legacyRecordingsRoot = wennecEnvironment("DATA_DIR")
+    ?? NSHomeDirectory() + "/Library/Application Support/com.kkapp.fennec/datas"
 
 // MARK: - 路径
 
 func projectRoot() -> String {
-    if let env = ProcessInfo.processInfo.environment["FENNEC_HOME"], !env.isEmpty { return env }
-    let root = Bundle.main.bundleURL.deletingLastPathComponent().path
+    if let env = wennecEnvironment("HOME"), !env.isEmpty { return env }
+    let root = Bundle.main.bundleURL.resolvingSymlinksInPath().deletingLastPathComponent().path
     if FileManager.default.fileExists(atPath: root + "/backend/main.py") { return root }
-    // Keep the built app beside backend/, or set FENNEC_HOME explicitly.
+    // Keep the built app beside backend/, or set WENNEC_HOME explicitly.
     return root
 }
 
@@ -135,7 +141,7 @@ final class ServerManager {
         start()
     }
 
-    /// 占用 8778 的 Fennec 服务进程（只认 main:app，避免误杀别的程序）
+    /// 占用 8778 的 Wennec 服务进程（只认 main:app，避免误杀别的程序）
     private func portOwnerPIDs() -> [Int32] {
         let lsof = Process()
         lsof.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
@@ -149,12 +155,12 @@ final class ServerManager {
         var pids: [Int32] = []
         for line in text.split(separator: "\n") {
             guard let pid = Int32(line.trimmingCharacters(in: .whitespaces)), pid > 1 else { continue }
-            if isFennecServer(pid) { pids.append(pid) }
+            if isWennecServer(pid) { pids.append(pid) }
         }
         return pids
     }
 
-    private func isFennecServer(_ pid: Int32) -> Bool {
+    private func isWennecServer(_ pid: Int32) -> Bool {
         let ps = Process()
         ps.executableURL = URL(fileURLWithPath: "/bin/ps")
         ps.arguments = ["-o", "command=", "-p", String(pid)]
@@ -495,8 +501,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     @objc private func openRecordingsDir() {
-        let sessions = FENNEC_DATA_DIR + "/Sessions"
-        let url = URL(fileURLWithPath: FileManager.default.fileExists(atPath: sessions) ? sessions : FENNEC_DATA_DIR,
+        let sessions = legacyRecordingsRoot + "/Sessions"
+        let url = URL(fileURLWithPath: FileManager.default.fileExists(atPath: sessions) ? sessions : legacyRecordingsRoot,
                       isDirectory: true)
         NSWorkspace.shared.open(url)
     }

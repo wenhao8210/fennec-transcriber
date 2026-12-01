@@ -12,8 +12,8 @@ echo "▶ 生成图标…"
 rm -rf "$BUILD"
 mkdir -p "$BUILD"
 swiftc -O -o "$BUILD/make_icon" Sources/make_icon.swift
-"$BUILD/make_icon" "$BUILD/Fennec.iconset" >/dev/null
-iconutil -c icns "$BUILD/Fennec.iconset" -o "$BUILD/Fennec.icns"
+"$BUILD/make_icon" "$BUILD/Wennec.iconset" >/dev/null
+iconutil -c icns "$BUILD/Wennec.iconset" -o "$BUILD/Wennec.icns"
 
 echo "▶ 编译应用…"
 swiftc -O -o "$BUILD/Wennec" Sources/main.swift -framework AppKit -framework WebKit
@@ -23,7 +23,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Info.plist "$APP/Contents/Info.plist"
 cp "$BUILD/Wennec" "$APP/Contents/MacOS/Wennec"
-cp "$BUILD/Fennec.icns" "$APP/Contents/Resources/Fennec.icns"
+cp "$BUILD/Wennec.icns" "$APP/Contents/Resources/Wennec.icns"
 codesign --force --deep --sign - "$APP" 2>/dev/null || true
 touch "$APP"
 

@@ -1,23 +1,28 @@
 """全局配置：Fennec 数据目录、模型、声纹阈值等。
 
-所有关键项支持环境变量覆盖（FENNEC_* 前缀），便于换机器或临时调整而不改代码。
+所有关键项支持环境变量覆盖（WENNEC_* 前缀），便于换机器或临时调整而不改代码。
 """
 import os
 from pathlib import Path
 
+
+def wennec_env(name: str, default: str | None = None) -> str | None:
+    return os.environ.get(f"WENNEC_{name}", os.environ.get(f"FENNEC_{name}", default))
+
+
 # Fennec 应用的数据目录（录音源）
-FENNEC_DATA_DIR = Path(os.environ.get(
-    "FENNEC_DATA_DIR",
+LEGACY_RECORDINGS_ROOT = Path(wennec_env(
+    "DATA_DIR",
     str(Path.home() / "Library/Application Support/com.kkapp.fennec/datas"),
 )).expanduser()
-SESSIONS_DIR = FENNEC_DATA_DIR / "Sessions"
-RECORDINGS_DIR = FENNEC_DATA_DIR / "recordings"
+SESSIONS_DIR = LEGACY_RECORDINGS_ROOT / "Sessions"
+RECORDINGS_DIR = LEGACY_RECORDINGS_ROOT / "recordings"
 
 # 声纹参考：优先复用 Fennec 的声纹样本，没有则提示用户录制
-VOICE_PROFILE_SAMPLE = FENNEC_DATA_DIR / "voice_profile_sample.wav"
+VOICE_PROFILE_SAMPLE = LEGACY_RECORDINGS_ROOT / "voice_profile_sample.wav"
 
 # 本项目自己的数据目录（转写结果、缓存、用户参考声纹）
-DATA_DIR = Path(os.environ.get("FENNEC_STORAGE_DIR", str(Path(__file__).resolve().parent.parent / "data"))).expanduser()
+DATA_DIR = Path(wennec_env("STORAGE_DIR", str(Path(__file__).resolve().parent.parent / "data"))).expanduser()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "transcripts.db"
 WAV_CACHE = DATA_DIR / "wav_cache"
@@ -35,11 +40,11 @@ ARCHIVE_DIR = DATA_DIR / "archive"
 ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
 
 # ASR 模型
-WHISPER_MODEL = os.environ.get("FENNEC_WHISPER_MODEL", "small")  # small/medium：中文够用；追求准确可换 medium
-WHISPER_LANGUAGE = os.environ.get("FENNEC_WHISPER_LANGUAGE", "zh")
+WHISPER_MODEL = wennec_env("WHISPER_MODEL", "small")  # small/medium：中文够用；追求准确可换 medium
+WHISPER_LANGUAGE = wennec_env("WHISPER_LANGUAGE", "zh")
 
 # 声纹相似度阈值（cosine），>= 判为自己
-SPEAKER_THRESHOLD = float(os.environ.get("FENNEC_SPEAKER_THRESHOLD", "0.55"))
+SPEAKER_THRESHOLD = float(wennec_env("SPEAKER_THRESHOLD", "0.55"))
 
 # 阿里云百炼（DashScope）配置：API Key 存本地 settings.json，不硬编码
 SETTINGS_PATH = DATA_DIR / "settings.json"

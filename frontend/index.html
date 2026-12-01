@@ -283,7 +283,7 @@ button:not(:disabled):active{transform:scale(.97)}
     <div id="tagBar"></div>
     <div class="filter-actions">
       <button id="btnFavOnly" title="只看收藏的录音（收藏夹内不显示删除）">⭐ 仅看收藏</button>
-      <button id="btnLowOnly" title="只显示低内容（人声占比 ≤10%，即 1~2 分）">仅看低内容</button>
+      <button id="btnLowOnly" aria-pressed="false" title="补检最近 7 天，筛选人声占比低于 10% 的录音">仅看低内容</button>
     </div>
     <button id="btnBatchDel" class="batch-del" style="display:none">删除筛选结果</button>
     <div id="selBar" style="display:none">
@@ -537,9 +537,13 @@ button:not(:disabled):active{transform:scale(.97)}
 
 <script>
 const $ = s => document.querySelector(s);
-const state = { sessions: [], current: null, audio: null, peaks: [], matches: [], matchIdx: 0, segments: [], selected: new Set(), selectedDate: null, selectedTimeSlot: null, activityMode: 'daily', markers: [], rate: Number(localStorage.getItem('fennec.rate')) || 1,
-  // 标签筛选：多选（与），选择被记住（localStorage: fennec.tags）
-  tagFilter: new Set(JSON.parse(localStorage.getItem('fennec.tags') || '[]')),
+function readWennecPreference(key) {
+  return localStorage.getItem('wennec.' + key) ?? localStorage.getItem('fennec.' + key);
+}
+
+const state = { sessions: [], current: null, audio: null, peaks: [], matches: [], matchIdx: 0, segments: [], selected: new Set(), selectedDate: null, selectedTimeSlot: null, activityMode: 'daily', markers: [], rate: Number(readWennecPreference('rate')) || 1,
+  // 标签筛选：多选（与），选择被记住（localStorage: wennec.tags）
+  tagFilter: new Set(JSON.parse(readWennecPreference('tags') || '[]')),
   allTags: [] };
 
 async function api(path, opts) {
@@ -553,28 +557,33 @@ async function refreshList() {
   renderList();
 }
 
-async function loadList() {
-  state.sessions = await api('/api/sessions');
-  renderList();
-  // 自动触发能量分析（后台跑，完成后再刷新列表）
-  try {
-    const r = await api('/api/analyze-energy', { method: 'POST' });
-    if (r.status === 'started' || r.status === 'running') pollEnergy();
-  } catch (e) { /* 分析失败不阻塞 */ }
-}
+let lowContentAnalysisRunning = false;
 
-async function pollEnergy() {
+async function detectLowContent() {
+  if (lowContentAnalysisRunning) return;
+  lowContentAnalysisRunning = true;
+  const button = $('#btnLowOnly');
+  button.textContent = '检测中…';
+  renderList();
   try {
-    const r = await api('/api/analyze-energy');
-    if (r.running) {
-      $('#status').textContent = `分析音频能量… ${r.done}/${r.total}`;
-      setTimeout(pollEnergy, 1500);
-    } else {
-      $('#status').textContent = r.total ? `能量分析完成，标出 ${r.low.length} 个低内容录音` : '';
-      state.sessions = await api('/api/sessions');
-      renderList();
+    let result = await api('/api/analyze-energy', {method:'POST'});
+    if (result.days !== 7) throw new Error('请重新加载录音库后重试');
+    while (result.running) {
+      if (result.total) button.textContent = `检测中 ${result.done}/${result.total}`;
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      result = await api('/api/analyze-energy');
     }
-  } catch (e) { $('#status').textContent = ''; }
+    state.sessions = await api('/api/sessions');
+    if (result.error) throw new Error(result.error);
+    const failed = result.failed ? `，${result.failed} 条音频无法检测` : '';
+    showToast(`近 7 天检测完成 · 新发现 ${result.low.length} 条低内容${failed}`, Boolean(result.failed));
+  } catch (error) {
+    showToast('低内容检测未完成：' + error.message, true);
+  } finally {
+    lowContentAnalysisRunning = false;
+    button.textContent = '仅看低内容';
+    renderList();
+  }
 }
 
 function fmt(t) {
@@ -732,7 +741,7 @@ function toggleTagFilter(tag) {
   if (!tag) return;
   if (state.tagFilter.has(tag)) state.tagFilter.delete(tag);
   else state.tagFilter.add(tag);
-  try { localStorage.setItem('fennec.tags', JSON.stringify([...state.tagFilter])); } catch (_) {}
+  try { localStorage.setItem('wennec.tags', JSON.stringify([...state.tagFilter])); } catch (_) {}
   renderTagBar();
   renderList();
 }
@@ -813,7 +822,8 @@ function renderList() {
   const selBar = $('#selBar');
   // 批量删除按钮：有筛选条件且有结果时才出现
   const hasFilter = cond !== '全部' && cond !== '仅收藏';
-  if (!favOnly && hasFilter && filtered.length) {
+  const waitingForLowContent = lowContentAnalysisRunning && $('#btnLowOnly').classList.contains('on');
+  if (!waitingForLowContent && !favOnly && hasFilter && filtered.length) {
     batchBtn.style.display = '';
     batchBtn.textContent = `删除筛选结果（${filtered.length} 个）`;
   } else {
@@ -835,7 +845,7 @@ function renderList() {
     selBar.style.display = 'none';
   }
   if (!filtered.length) {
-    el.innerHTML = '<div class="empty-hint">' + (favOnly ? '还没有收藏的录音（点文件名旁 ⭐ 收藏）' : '没有符合条件的录音') + '</div>';
+    el.innerHTML = '<div class="empty-hint">' + (waitingForLowContent ? '正在检测近 7 天录音…' : (favOnly ? '还没有收藏的录音（点文件名旁 ⭐ 收藏）' : '没有符合条件的录音')) + '</div>';
     return;
   }
   let lastDate = null;
@@ -922,11 +932,14 @@ function renderList() {
   el.scrollTop = prevScroll;   // 恢复滚动位置
 }
 
-$('#btnLowOnly').onclick = () => {
-  $('#btnLowOnly').classList.toggle('on');
-  $('#btnLowOnly').style.borderColor = $('#btnLowOnly').classList.contains('on') ? 'var(--danger)' : '';
-  $('#btnLowOnly').style.color = $('#btnLowOnly').classList.contains('on') ? 'var(--danger)' : '';
-  renderList();
+$('#btnLowOnly').onclick = event => {
+  const button = event.currentTarget;
+  const on = button.classList.toggle('on');
+  button.setAttribute('aria-pressed', String(on));
+  button.style.borderColor = on ? 'var(--danger)' : '';
+  button.style.color = on ? 'var(--danger)' : '';
+  if (on && !lowContentAnalysisRunning) detectLowContent();
+  else renderList();
 };
 $('#btnFavOnly').onclick = () => {
   $('#btnFavOnly').classList.toggle('on');
@@ -1113,7 +1126,7 @@ async function select(id) {
   setupWave();
 }
 
-// 外部程序（PersonalHub 等）用 fennec://<sessionId>?t=秒 直接跳到这段录音
+// 外部程序（PersonalHub 等）用 wennec://<sessionId>?t=秒 直接跳到这段录音
 window.fennecOpen = async function (sid, t) {
   try {
     await select(sid);
@@ -1506,7 +1519,7 @@ $('#wave').addEventListener('click', canvasClick);
 /* ---------- 播放倍速（1× / 1.25× / 1.5×，选择会被记住） ---------- */
 function applyRate(r, save){
   state.rate = r;
-  if (save) { try { localStorage.setItem('fennec.rate', String(r)); } catch(_){} }
+  if (save) { try { localStorage.setItem('wennec.rate', String(r)); } catch(_){} }
   $('#rateGroup').querySelectorAll('button').forEach(b => b.classList.toggle('active', Number(b.dataset.rate) === r));
   const a = state.audio;
   if (a) { a.defaultPlaybackRate = r; a.playbackRate = r; }
@@ -2084,7 +2097,7 @@ $('#btnDelMarker').onclick = async () => {
 $('#markerModal').onclick = e => { if (e.target === $('#markerModal')) $('#markerModal').classList.remove('show'); };
 
 loadMarkers();
-loadList();
+refreshList();
 loadBilling();
 loadTags();
 </script>

@@ -4,6 +4,7 @@
 """
 import re
 import subprocess
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 # 平均音量低于此值（dB）视为"低内容"（正常语音通常 -20 ~ -35dB，静音约 -50+）
@@ -85,3 +86,30 @@ def is_low_content(ratio: float | None) -> bool:
     """≤2 分视为「低内容」。None 不算（未分析，不能当结论）。"""
     score = speech_score(ratio)
     return score is not None and score <= 2
+
+
+_RECORDING_DATE = re.compile(r"(?<!\d)(\d{4})[-_](\d{2})[-_](\d{2})(?!\d)")
+
+
+def recording_day(session: dict) -> date | None:
+    """录音起始日期，兼容文件名记录时间的历史录音。"""
+    started = session.get("started_at")
+    if started:
+        try:
+            return datetime.fromisoformat(started).astimezone().date()
+        except (TypeError, ValueError, OverflowError):
+            pass
+    for field in ("name", "file_path", "archived_path"):
+        match = _RECORDING_DATE.search(Path(session.get(field) or "").name)
+        if match:
+            try:
+                return date(*map(int, match.groups()))
+            except ValueError:
+                pass
+    try:
+        created = datetime.fromisoformat(session.get("created_at") or "")
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        return created.astimezone().date()
+    except (ValueError, OverflowError):
+        return None
